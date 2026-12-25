@@ -1,0 +1,25 @@
+node_modules/
+build/
+dist/
+coverage/
+.DS_Store
+*.log
+.env*
+!.env.example
+
+# Original AI Studio export (kept on disk as a backup, not in git)
+*.zip
+
+# Secrets: never commit service accounts or signing keys
+service-account*.json
+*-firebase-adminsdk-*.json
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+firebase-debug.log
+firestore-debug.log
+
+# Firebase CLI cache and the local GitHub draft
+.firebase/
+github-draft/

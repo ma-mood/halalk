@@ -1,0 +1,117 @@
+# Codemagic CI: builds Halalk for Android and iOS in the cloud (no Mac needed).
+# Nothing here publishes to the public stores. Android produces a signed .aab to
+# download; iOS uploads to TestFlight (private testing) only.
+#
+# One-time setup in the Codemagic web UI (secrets live there, never in git):
+#   - Environment group "halalk_app" with VITE_API_BASE_URL = https://<your backend>
+#   - Android: upload your upload keystore under Code signing identities, reference "halalk_upload_keystore"
+#   - iOS: App Store Connect API key integration named "halalk_asc_key"
+#     (Codemagic then creates the certificate + provisioning profile automatically)
+
+definitions:
+  scripts:
+    - &npm_ci
+      name: Install dependencies
+      script: npm ci
+    - &unit_tests
+      name: Unit tests
+      script: npm test
+    - &web_build
+      name: Build web app
+      script: npm run build
+
+workflows:
+  android-release:
+    name: Android release (.aab)
+    instance_type: linux_x2
+    max_build_duration: 60
+    environment:
+      node: 22
+      java: 21
+      groups:
+        - halalk_app
+      android_signing:
+        - halalk_upload_keystore
+    scripts:
+      - *npm_ci
+      - *unit_tests
+      - *web_build
+      - name: Sync Capacitor (Android)
+        script: npx cap sync android
+      - name: Build signed App Bundle
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew bundleRelease
+    artifacts:
+      - android/app/build/outputs/**/*.aab
+
+  android-test-apk:
+    # Debug APK to install by hand on an Android phone for testing (no store,
+    # no signing secrets). No env group, so VITE_API_BASE_URL is empty and the
+    # AI scans that need the backend won't work in this build; the rest does.
+    name: Android test APK (debug, install by hand)
+    instance_type: linux_x2
+    max_build_duration: 45
+    environment:
+      node: 22
+      java: 21
+    scripts:
+      - *npm_ci
+      - *unit_tests
+      - *web_build
+      - name: Sync Capacitor (Android)
+        script: npx cap sync android
+      - name: Build debug APK
+        script: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+    artifacts:
+      - android/app/build/outputs/apk/debug/*.apk
+    # To get the APK link by email, uncomment and put your address:
+    # publishing:
+    #   email:
+    #     recipients:
+    #       - you@example.com
+    #     notify:
+    #       success: true
+    #       failure: true
+
+  ios-testflight:
+    name: iOS build to TestFlight
+    instance_type: mac_mini_m2
+    max_build_duration: 60
+    integrations:
+      app_store_connect: halalk_asc_key
+    environment:
+      node: 22
+      xcode: latest
+      groups:
+        - halalk_app
+      ios_signing:
+        distribution_type: app_store
+        bundle_identifier: com.halalk.app
+    scripts:
+      - *npm_ci
+      - *unit_tests
+      - *web_build
+      - name: Sync Capacitor (iOS)
+        script: npx cap sync ios
+      - name: Use code signing profiles
+        script: xcode-project use-profiles --project ios/App/App.xcodeproj
+      - name: Set build number
+        script: |
+          cd ios/App
+          agvtool new-version -all $BUILD_NUMBER
+      - name: Build .ipa
+        script: |
+          xcode-project build-ipa \
+            --project ios/App/App.xcodeproj \
+            --scheme App
+    artifacts:
+      - build/ios/ipa/*.ipa
+    publishing:
+      app_store_connect:
+        auth: integration
+        submit_to_testflight: true

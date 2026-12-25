@@ -1,0 +1,6 @@
+{
+  "name": "حلالك Halalk",
+  "description": "حلالك Halalk — Mobile-first halal ingredient, JAN/EAN-13 barcode, and menu checker for Japan.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

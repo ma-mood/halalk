@@ -1,0 +1,12 @@
+{
+  "projectId": "demo-halalk",
+  "appId": "1:000000000000:web:0000000000000000000000",
+  "apiKey": "REPLACE_WITH_YOUR_FIREBASE_WEB_API_KEY",
+  "authDomain": "demo-halalk.firebaseapp.com",
+  "firestoreDatabaseId": "(default)",
+  "storageBucket": "demo-halalk.firebasestorage.app",
+  "messagingSenderId": "000000000000",
+  "measurementId": "",
+  "oAuthClientId": "",
+  "recaptchaSiteKey": ""
+}

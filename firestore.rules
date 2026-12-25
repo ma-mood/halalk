@@ -1,0 +1,759 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // One document per send: its ID must be {uid}_{submissionCount} from the rate
+    // record written in the same batch, so one batch cannot carry many documents.
+    function isSingleSend(id, limits) {
+      return id == request.auth.uid + '_' + string(limits.data.submissionCount)
+        && limits.data.lastSubmittedAt == request.time;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 4 && id.size() <= 64 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidUid(uid) {
+      return uid is string && uid.size() >= 1 && uid.size() <= 128 && uid.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // SECURITY: only accounts that carry the `admin: true` custom claim may write
+    // product verdicts / ingredients. The claim can only be set server-side with the
+    // Firebase Admin SDK (see scripts/set-admin-claim.ts); clients cannot grant it.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    function isValidVerdict(v) {
+      return v in ['halal', 'haram', 'suspicious_high', 'suspicious_low', 'unknown'];
+    }
+
+    function isValidSource(s) {
+      return s in ['openfoodfacts', 'user_photo', 'web_search'];
+    }
+
+    function isValidStatus(st, count) {
+      return (st == 'unverified' && count < 3) || (st == 'verified' && count >= 3);
+    }
+
+    function isValidProduct(data, barcode) {
+      return data.keys().hasAll([
+          'barcode', 'name_ja', 'name_en', 'manufacturer',
+          'ingredients', 'verdict', 'verdict_details', 'source',
+          'verified_count', 'report_count', 'last_verified',
+          'created_at', 'status', 'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'barcode', 'name_ja', 'name_en', 'manufacturer',
+          'ingredients', 'allergen_notices', 'verdict', 'verdict_details', 'source',
+          'verified_count', 'report_count', 'last_verified',
+          'created_at', 'status', 'halal_logo_detected',
+          'halal_logo_text', 'createdByUid'
+        ])
+        && data.barcode is string && data.barcode == barcode
+        && isValidId(data.barcode)
+        && data.name_ja is string && data.name_ja.size() <= 200
+        && data.name_en is string && data.name_en.size() <= 200
+        && data.manufacturer is string && data.manufacturer.size() <= 200
+        && data.ingredients is list && data.ingredients.size() <= 100
+        && (data.ingredients.size() == 0 || data.ingredients[0] is map)
+        && (!('allergen_notices' in data) || (data.allergen_notices is list && data.allergen_notices.size() <= 50 && (data.allergen_notices.size() == 0 || data.allergen_notices[0] is map)))
+        && data.verdict is string && isValidVerdict(data.verdict)
+        && data.verdict_details is list && data.verdict_details.size() <= 50
+        && (data.verdict_details.size() == 0 || data.verdict_details[0] is string)
+        && data.source is string && isValidSource(data.source)
+        && data.verified_count is int && data.verified_count >= 0 && data.verified_count <= 1000000
+        && data.report_count is int && data.report_count >= 0 && data.report_count <= 1000000
+        && data.last_verified is timestamp
+        && data.created_at is timestamp
+        && data.status is string && isValidStatus(data.status, data.verified_count)
+        && (!('halal_logo_detected' in data) || data.halal_logo_detected is bool)
+        && (!('halal_logo_text' in data) || (data.halal_logo_text is string && data.halal_logo_text.size() <= 200))
+        && isValidUid(data.createdByUid);
+    }
+
+    // Community confirm / report on a product: counters only (never verdict or
+    // ingredients), at most one vote per user, enforced by products/{barcode}/votes/{uid}.
+    function isConfirmAction(barcode) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['verified_count', 'last_verified', 'status'])
+        && incoming().verified_count == existing().verified_count + 1
+        && incoming().last_verified == request.time
+        && incoming().created_at == existing().created_at
+        && incoming().barcode == existing().barcode
+        && incoming().createdByUid == existing().createdByUid
+        && !exists(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid)).data.voteType == 'confirm';
+    }
+
+    function isReportAction(barcode) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['report_count', 'last_verified'])
+        && incoming().report_count == existing().report_count + 1
+        && incoming().last_verified == request.time
+        && incoming().created_at == existing().created_at
+        && incoming().barcode == existing().barcode
+        && incoming().createdByUid == existing().createdByUid
+        && !exists(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/products/$(barcode)/votes/$(request.auth.uid)).data.voteType == 'report';
+    }
+
+    function isReverifyRefreshAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+          'name_ja', 'name_en', 'manufacturer', 'ingredients', 'allergen_notices',
+          'verdict', 'verdict_details', 'source', 'verified_count',
+          'report_count', 'last_verified', 'status',
+          'halal_logo_detected', 'halal_logo_text'
+        ])
+        && incoming().verified_count >= 0 && incoming().verified_count <= 1
+        && incoming().report_count == 0
+        && incoming().status == 'unverified'
+        && incoming().last_verified == request.time
+        && incoming().created_at == existing().created_at
+        && incoming().barcode == existing().barcode
+        && incoming().createdByUid == existing().createdByUid;
+    }
+
+    // ---- Places Validation Helpers ----
+    function isValidPlaceType(t) {
+      return t in ['restaurant', 'store', 'mosque', 'prayer_room'];
+    }
+
+    function isValidHalalLevel(lvl) {
+      return lvl in ['certified', 'muslim_friendly', 'halal_options', 'unverified'];
+    }
+
+    function isValidPlaceSource(s) {
+      return s in ['osm', 'user'];
+    }
+
+    function isValidPlace(data, placeId) {
+      return data.keys().hasAll([
+          'id', 'name_ja', 'name_en', 'name_ar', 'type',
+          'lat', 'lng', 'address', 'halal_level', 'notes',
+          'source', 'verified_count', 'report_count', 'status',
+          'last_verified', 'created_at', 'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'id', 'name_ja', 'name_en', 'name_ar', 'type',
+          'lat', 'lng', 'address', 'halal_level', 'opening_hours',
+          'notes', 'photo_url', 'certificate_photo', 'source',
+          'verified_count', 'report_count', 'status',
+          'last_verified', 'created_at', 'createdByUid'
+        ])
+        && data.id is string && data.id == placeId
+        && isValidId(data.id)
+        && data.name_ja is string && data.name_ja.size() <= 200
+        && data.name_en is string && data.name_en.size() <= 200
+        && data.name_ar is string && data.name_ar.size() <= 200
+        && (data.name_ja.size() > 0 || data.name_en.size() > 0 || data.name_ar.size() > 0)
+        && data.type is string && isValidPlaceType(data.type)
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.address is string && data.address.size() <= 300
+        && data.halal_level is string && isValidHalalLevel(data.halal_level)
+        && (!('opening_hours' in data) || (data.opening_hours is string && data.opening_hours.size() <= 200))
+        && data.notes is string && data.notes.size() <= 500
+        && (!('photo_url' in data) || (data.photo_url is string && data.photo_url.size() <= 150000))
+        && (!('certificate_photo' in data) || (data.certificate_photo is string && data.certificate_photo.size() <= 150000))
+        && data.source is string && isValidPlaceSource(data.source)
+        && data.verified_count is int && data.verified_count >= 0 && data.verified_count <= 1000000
+        && data.report_count is int && data.report_count >= 0 && data.report_count <= 1000000
+        && data.status in ['verified', 'unverified']
+        && data.last_verified is timestamp
+        && data.created_at is timestamp
+        && isValidUid(data.createdByUid);
+    }
+
+    function isValidPlaceVote(data, uid) {
+      return data.keys().hasAll(['uid', 'voteType', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'voteType', 'createdAt'])
+        && data.uid is string && data.uid == uid
+        && isValidUid(data.uid)
+        && data.voteType in ['confirm', 'report']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidRateLimit(data, uid) {
+      return data.keys().hasAll(['uid', 'lastSubmittedAt', 'submissionCount'])
+        && data.keys().hasOnly(['uid', 'lastSubmittedAt', 'submissionCount'])
+        && data.uid is string && data.uid == uid
+        && isValidUid(data.uid)
+        && data.lastSubmittedAt is timestamp
+        && data.submissionCount is int && data.submissionCount >= 1 && data.submissionCount <= 100000;
+    }
+
+    // Votes only move the counters. No number of confirmations verifies a place.
+    function isPlaceConfirmAction(placeId) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['verified_count', 'last_verified'])
+        && incoming().verified_count == existing().verified_count + 1
+        && incoming().last_verified == request.time
+        && incoming().created_at == existing().created_at
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && !exists(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid)).data.voteType == 'confirm';
+    }
+
+    function isPlaceReportAction(placeId) {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['report_count', 'last_verified'])
+        && incoming().report_count == existing().report_count + 1
+        && incoming().last_verified == request.time
+        && incoming().created_at == existing().created_at
+        && incoming().id == existing().id
+        && incoming().createdByUid == existing().createdByUid
+        && !exists(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid))
+        && existsAfter(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/places/$(placeId)/votes/$(request.auth.uid)).data.voteType == 'report';
+    }
+
+    // Only an admin marks a community place as verified (or takes that back).
+    function isPlaceStatusAction() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['status', 'last_verified'])
+        && incoming().last_verified == request.time;
+    }
+
+    match /products/{barcode} {
+      // Single-document barcode cache lookup allowed publicly (zero PII in products)
+      allow get: if isValidId(barcode);
+
+      // List queries only return verified products or the caller's own submissions
+      allow list: if resource.data.status == 'verified'
+        || (isSignedIn() && resource.data.createdByUid == request.auth.uid);
+
+      // Only admins create product entries (verdict + ingredients).
+      allow create: if isAdmin()
+        && isValidId(barcode)
+        && isValidProduct(incoming(), barcode)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().verified_count >= 0 && incoming().verified_count <= 1
+        && incoming().report_count == 0
+        && incoming().status == 'unverified'
+        && incoming().created_at == request.time
+        && incoming().last_verified == request.time;
+
+      // Admins may refresh verdict / ingredients. Regular verified users may only
+      // add one confirm OR report vote (counters only).
+      allow update: if isValidId(barcode)
+        && isValidProduct(incoming(), barcode)
+        && (
+          (isAdmin() && isReverifyRefreshAction())
+          || (isVerifiedUser() && (isConfirmAction(barcode) || isReportAction(barcode)))
+        );
+
+      allow delete: if false;
+
+      match /votes/{uid} {
+        allow get: if isSignedIn() && request.auth.uid == uid;
+        allow list: if false;
+        allow create: if isVerifiedUser()
+          && request.auth.uid == uid
+          && isValidUid(uid)
+          && isValidPlaceVote(incoming(), uid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/products/$(barcode));
+        allow update, delete: if false;
+      }
+    }
+
+    match /places/{placeId} {
+      allow get: if isValidId(placeId);
+
+      // Public directory contains only verified or unverified community place listings (zero PII)
+      allow list: if resource.data.status in ['verified', 'unverified'];
+
+      allow create: if isSignedIn()
+        && isValidId(placeId)
+        && isValidPlace(incoming(), placeId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().source == 'user'
+        && incoming().verified_count == 0
+        && incoming().report_count == 0
+        && incoming().status == 'unverified'
+        && incoming().created_at == request.time
+        && incoming().last_verified == request.time
+        && isSingleSend(placeId, getAfter(/databases/$(database)/documents/placeRateLimits/$(request.auth.uid)));
+
+      allow update: if isSignedIn()
+        && isValidId(placeId)
+        && isValidPlace(incoming(), placeId)
+        && (isPlaceConfirmAction(placeId) || isPlaceReportAction(placeId)
+          || (isAdmin() && isPlaceStatusAction()));
+
+      allow delete: if false;
+
+      match /votes/{uid} {
+        allow get: if isSignedIn() && request.auth.uid == uid;
+        allow list: if false;
+        allow create: if isSignedIn()
+          && request.auth.uid == uid
+          && isValidUid(uid)
+          && isValidPlaceVote(incoming(), uid)
+          && incoming().createdAt == request.time
+          && exists(/databases/$(database)/documents/places/$(placeId));
+        allow update, delete: if false;
+      }
+    }
+
+    match /placeRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(30, 's');
+      allow delete: if false;
+    }
+
+    function isOwnerTrialHash(uidHash) {
+      return isSignedIn()
+        && uidHash is string
+        && uidHash.matches('^[a-f0-9]{64}$')
+        && hashing.sha256(request.auth.uid).toHexString().lower() == uidHash;
+    }
+
+    function isValidTrialUsage(data, uidHash) {
+      return data.keys().hasAll(['uidHash', 'count'])
+        && data.keys().hasOnly(['uidHash', 'count'])
+        && data.uidHash is string && data.uidHash == uidHash
+        && data.count is int && data.count >= 1 && data.count <= 5;
+    }
+
+    match /trial_usage/{uidHash} {
+      allow get: if isOwnerTrialHash(uidHash);
+      allow list: if false;
+      allow create: if isOwnerTrialHash(uidHash)
+        && isValidTrialUsage(incoming(), uidHash)
+        && incoming().count == 1;
+      allow update: if isOwnerTrialHash(uidHash)
+        && isValidTrialUsage(incoming(), uidHash)
+        && incoming().uidHash == existing().uidHash
+        && incoming().count == existing().count + 1;
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // "Verified by Halalk" places & announcements, managed by admins only.
+    // Anyone may read active entries; admins also see hidden ones.
+    // ---------------------------------------------------------------------
+    function isValidVerifiedPlace(data) {
+      return data.keys().hasAll([
+          'name', 'type', 'address', 'lat', 'lng', 'description',
+          'active', 'createdAt', 'updatedAt', 'createdByUid'
+        ])
+        && data.keys().hasOnly([
+          'name', 'type', 'address', 'lat', 'lng', 'description',
+          'link', 'phone', 'active', 'createdAt', 'updatedAt', 'createdByUid'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.type in ['restaurant', 'prayer_room', 'halal_hotel', 'announcement']
+        && data.address is string && data.address.size() <= 300
+        && (
+          (data.lat is number && data.lat >= -90 && data.lat <= 90
+            && data.lng is number && data.lng >= -180 && data.lng <= 180)
+          || (data.type == 'announcement' && data.lat == null && data.lng == null)
+        )
+        && data.description is string && data.description.size() <= 1000
+        && (!('link' in data) || (data.link is string && data.link.size() <= 500 && data.link.matches('^https?://[^ ]+$')))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40 && data.phone.matches('^[0-9+() -]+$')))
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && isValidUid(data.createdByUid);
+    }
+
+    match /verifiedPlaces/{placeId} {
+      allow read: if resource.data.active == true || isAdmin();
+
+      allow create: if isAdmin()
+        && isValidId(placeId)
+        && isValidVerifiedPlace(incoming())
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidVerifiedPlace(incoming())
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    // ---------------------------------------------------------------------
+    // Place suggestions from users. Stored as "pending"; only admins can read
+    // or review them. Approving copies the place into verifiedPlaces (same
+    // batch), so nothing a user sends is public until an admin approves it.
+    // ---------------------------------------------------------------------
+    function isValidPlaceSuggestion(data) {
+      return data.keys().hasAll([
+          'name', 'type', 'address', 'lat', 'lng', 'note',
+          'suggestedByUid', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'name', 'type', 'address', 'lat', 'lng', 'note',
+          'suggestedByUid', 'status', 'createdAt',
+          'reviewedByUid', 'reviewedAt', 'approvedPlaceId'
+        ])
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.type in ['restaurant', 'prayer_room', 'halal_hotel']
+        && data.address is string && data.address.size() <= 300
+        && data.lat is number && data.lat >= -90 && data.lat <= 90
+        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && data.note is string && data.note.size() <= 500
+        && isValidUid(data.suggestedByUid)
+        && data.status in ['pending', 'approved', 'rejected'];
+    }
+
+    match /placeSuggestions/{suggestionId} {
+      allow read: if isAdmin();
+
+      // Any signed-in user (anonymous included), at most one per minute:
+      // the same batch must bump suggestionRateLimits/{uid}.
+      allow create: if isSignedIn()
+        && isValidId(suggestionId)
+        && isValidPlaceSuggestion(incoming())
+        && incoming().suggestedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('reviewedByUid' in incoming())
+        && !('reviewedAt' in incoming())
+        && !('approvedPlaceId' in incoming())
+        && incoming().createdAt == request.time
+        && isSingleSend(suggestionId, getAfter(/databases/$(database)/documents/suggestionRateLimits/$(request.auth.uid)));
+
+      // Admin review: only the status and review fields change. Approving
+      // must create the verified place in the same batch.
+      allow update: if isAdmin()
+        && isValidPlaceSuggestion(incoming())
+        && existing().status == 'pending'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedAt', 'approvedPlaceId'])
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewedAt == request.time
+        && (
+          (incoming().status == 'rejected' && !('approvedPlaceId' in incoming()))
+          || (incoming().status == 'approved'
+            && incoming().approvedPlaceId is string
+            && isValidId(incoming().approvedPlaceId)
+            && existsAfter(/databases/$(database)/documents/verifiedPlaces/$(incoming().approvedPlaceId)))
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /suggestionRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(60, 's');
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Star ratings for verified places. One per user per place (doc id =
+    // placeId + '__' + uid). Stars-only ratings are approved at once; a
+    // rating with a comment stays pending (hidden) until the admin approves.
+    // ---------------------------------------------------------------------
+    function isValidPlaceRating(data) {
+      return data.keys().hasAll(['placeId', 'uid', 'stars', 'comment', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['placeId', 'uid', 'stars', 'comment', 'status', 'createdAt', 'updatedAt', 'reviewedAt'])
+        && data.placeId is string && isValidId(data.placeId)
+        && isValidUid(data.uid)
+        && data.stars is int && data.stars >= 1 && data.stars <= 5
+        && data.comment is string && data.comment.size() <= 280
+        && data.status in ['approved', 'pending', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isUserRatingWrite(ratingId) {
+      return isSignedIn()
+        && isValidPlaceRating(incoming())
+        && incoming().uid == request.auth.uid
+        && ratingId == incoming().placeId + '__' + request.auth.uid
+        && ((incoming().comment.size() == 0 && incoming().status == 'approved')
+          || (incoming().comment.size() > 0 && incoming().status == 'pending'))
+        && !('reviewedAt' in incoming())
+        && incoming().updatedAt == request.time
+        && get(/databases/$(database)/documents/verifiedPlaces/$(incoming().placeId)).data.active == true
+        && getAfter(/databases/$(database)/documents/ratingRateLimits/$(request.auth.uid)).data.lastSubmittedAt == request.time;
+    }
+
+    match /placeRatings/{ratingId} {
+      allow read: if resource.data.status == 'approved'
+        || (isSignedIn() && resource.data.uid == request.auth.uid)
+        || isAdmin();
+      // Lets a user look up their own rating slot even before it exists.
+      allow get: if isSignedIn()
+        && ratingId.matches('^[a-zA-Z0-9_\\-]+__' + request.auth.uid + '$');
+
+      allow create: if isUserRatingWrite(ratingId)
+        && incoming().createdAt == request.time;
+
+      // The author may change their own rating (a new comment goes back to pending).
+      // The admin may only approve or reject a pending rating.
+      allow update: if (
+          isUserRatingWrite(ratingId)
+          && existing().uid == request.auth.uid
+          && incoming().placeId == existing().placeId
+          && incoming().createdAt == existing().createdAt
+        ) || (
+          isAdmin()
+          && isValidPlaceRating(incoming())
+          && existing().status == 'pending'
+          && incoming().status in ['approved', 'rejected']
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedAt'])
+          && incoming().reviewedAt == request.time
+        );
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+    }
+
+    match /ratingRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(30, 's');
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Optional accounts: one profile per real (non-anonymous) account.
+    // Only the owner reads/writes it. The admin may read profiles that opted
+    // in to updates (CSV export), nothing else.
+    // ---------------------------------------------------------------------
+    function isRealAccount() {
+      return isSignedIn()
+        && request.auth.token.firebase.sign_in_provider != 'anonymous'
+        && request.auth.token.email is string;
+    }
+
+    function isValidUserProfile(data, uid) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'emailVerified', 'updatesConsent',
+          'consentUpdatedAt', 'privacyPolicyVersion', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'emailVerified', 'updatesConsent',
+          'consentUpdatedAt', 'privacyPolicyVersion', 'createdAt', 'updatedAt'
+        ])
+        && data.uid == uid
+        && data.displayName is string && data.displayName.size() <= 80
+        && data.email is string && data.email.size() <= 254
+        && data.email == request.auth.token.email.lower()
+        && data.emailVerified == (request.auth.token.email_verified == true)
+        && data.updatesConsent is bool
+        && data.consentUpdatedAt is timestamp
+        && data.privacyPolicyVersion is string
+        && data.privacyPolicyVersion.size() >= 1 && data.privacyPolicyVersion.size() <= 40
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /userProfiles/{uid} {
+      allow get: if (isRealAccount() && request.auth.uid == uid)
+        || (isAdmin() && resource.data.updatesConsent == true);
+      allow list: if isAdmin() && resource.data.updatesConsent == true;
+
+      allow create: if isRealAccount()
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().consentUpdatedAt == request.time;
+
+      allow update: if isRealAccount()
+        && request.auth.uid == uid
+        && isValidUserProfile(incoming(), uid)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().updatesConsent == existing().updatesConsent
+            && incoming().consentUpdatedAt == existing().consentUpdatedAt)
+          || (incoming().updatesConsent != existing().updatesConsent
+            && incoming().consentUpdatedAt == request.time)
+        );
+
+      // The owner may delete their own profile (delete-my-account).
+      allow delete: if isSignedIn() && request.auth.uid == uid;
+    }
+
+    // ---------------------------------------------------------------------
+    // User reports with a label photo, reviewed by admins (feature: reports).
+    // The photo is a compressed JPEG data URL stored in the document itself
+    // (no Cloud Storage bucket needed). Reports never change a verdict: an
+    // admin reviews them and fixes the product separately.
+    // ---------------------------------------------------------------------
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'barcode', 'reason', 'note', 'photo', 'product_verdict',
+          'reporterUid', 'status', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'barcode', 'reason', 'note', 'photo', 'product_verdict',
+          'reporterUid', 'status', 'created_at',
+          'admin_note', 'reviewedByUid', 'reviewed_at'
+        ])
+        && data.barcode is string && isValidId(data.barcode)
+        && data.reason in ['wrong_verdict', 'ingredients_changed', 'halal_logo', 'other']
+        && data.note is string && data.note.size() <= 500
+        && data.photo is string && data.photo.size() <= 900000
+        && (data.photo == '' || data.photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))
+        && data.product_verdict is string && isValidVerdict(data.product_verdict)
+        && data.reporterUid is string && isValidUid(data.reporterUid)
+        && data.status in ['open', 'accepted', 'rejected'];
+    }
+
+    match /reports/{reportId} {
+      // Admins read all reports; a reporter can read their own.
+      allow get: if isAdmin()
+        || (isSignedIn() && resource.data.reporterUid == request.auth.uid);
+      allow list: if isAdmin();
+
+      // Any signed-in user (anonymous included) may file a report, at most one
+      // per minute: the same batch must bump reportRateLimits/{uid}.
+      allow create: if isSignedIn()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'open'
+        && !('admin_note' in incoming())
+        && !('reviewedByUid' in incoming())
+        && !('reviewed_at' in incoming())
+        && incoming().created_at == request.time
+        && isSingleSend(reportId, getAfter(/databases/$(database)/documents/reportRateLimits/$(request.auth.uid)));
+
+      // Only admins review: they may change status and add a note, nothing else.
+      allow update: if isAdmin()
+        && isValidReport(incoming())
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'admin_note', 'reviewedByUid', 'reviewed_at'])
+        && incoming().status in ['accepted', 'rejected']
+        && incoming().admin_note is string && incoming().admin_note.size() <= 500
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewed_at == request.time;
+
+      // Admins may delete a report (e.g. to remove a photo).
+      allow delete: if isAdmin();
+    }
+
+    match /reportRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidUid(uid)
+        && isValidRateLimit(incoming(), uid)
+        && incoming().uid == existing().uid
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(60, 's');
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // "Contact us" messages. The sender (anonymous ID) sees only their own
+    // messages and the reply; only an admin sees them all, replies or deletes.
+    // ---------------------------------------------------------------------
+    match /messages/{messageId} {
+      allow get, list: if isAdmin()
+        || (isSignedIn() && resource.data.senderUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && incoming().keys().hasAll(['text', 'senderUid', 'status', 'created_at'])
+        && incoming().keys().hasOnly(['text', 'senderUid', 'status', 'created_at'])
+        && incoming().text is string && incoming().text.size() > 0 && incoming().text.size() <= 1000
+        && incoming().senderUid == request.auth.uid
+        && incoming().status == 'open'
+        && incoming().created_at == request.time
+        && isSingleSend(messageId, getAfter(/databases/$(database)/documents/messageRateLimits/$(request.auth.uid)));
+
+      allow update: if isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reply', 'reviewed_at'])
+        && incoming().status == 'closed'
+        && incoming().reply is string && incoming().reply.size() <= 1000
+        && incoming().reviewed_at == request.time;
+
+      allow delete: if isAdmin();
+    }
+
+    match /messageRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(60, 's');
+      allow delete: if false;
+    }
+  }
+}
