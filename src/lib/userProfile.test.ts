@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  cleanEmail,
   PRIVACY_POLICY_VERSION,
   authErrorKind,
   buildProfileFields,
@@ -58,4 +59,9 @@ test('accounts: CSV export lists opted-in users only and neutralises formulas', 
   assert.ok(lines[1].includes('"Sara ""A"""'));
   assert.ok(!csv.includes('no@b.co'));
   assert.ok(lines[2].includes(`"'=HYPERLINK(""x"")"`));
+});
+
+test('sign-in email: hidden marks and spaces are dropped', () => {
+  assert.equal(cleanEmail('\u200fa@b.co\u200e '), 'a@b.co');
+  assert.equal(authErrorKind('auth/too-many-requests'), 'too_many');
 });

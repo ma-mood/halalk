@@ -241,6 +241,19 @@ function findTermMatchIndex(haystack: string, needle: string, startFrom = 0): nu
 }
 
 /**
+ * Text copied from a label photo keeps the label's line wraps, which can cut a word in two
+ * (ゼラ / チン). When the text has its own separators, a line break is a wrap and is joined;
+ * otherwise each line is one ingredient.
+ */
+function joinWrappedLines(text: string): string {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (!/[、,]/.test(text)) return lines.join('、');
+  return lines.reduce((joined, line) =>
+    /[a-z]$/i.test(joined) && /^[a-z]/i.test(line) ? `${joined} ${line}` : joined + line
+  );
+}
+
+/**
  * Split raw Japanese ingredient label text (原材料名) into individual entries,
  * preserving parenthetical notes such as 乳化剤(大豆由来) or 調味料(アミノ酸等).
  */
@@ -251,8 +264,8 @@ export function parseJapaneseIngredientsText(rawText: string): string[] {
     .normalize('NFKC')
     .replace(/^原材料名\s*[:：]?\s*/i, '')
     .replace(/^原材料\s*[:：]?\s*/i, '')
-    .replace(/\r?\n/g, '、')
     .trim();
+  cleaned = joinWrappedLines(cleaned);
 
   cleaned = cleaned.replace(/[。]+$/g, '').trim();
 

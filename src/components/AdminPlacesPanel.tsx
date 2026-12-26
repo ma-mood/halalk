@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { BadgeCheck, Eye, EyeOff, Loader2, LocateFixed, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { BadgeCheck, Eye, EyeOff, Loader2, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from '../firebase';
 import { getCopy } from '../lib/i18n';
@@ -22,6 +22,7 @@ import {
 import type { Language } from '../types/halal';
 import { AdminRatingsPanel } from './AdminRatingsPanel';
 import { AdminSuggestionsPanel } from './AdminSuggestionsPanel';
+import { LocationPicker } from './LocationPicker';
 
 export function verifiedPlaceTypeLabel(type: VerifiedPlaceType, lang: Language): string {
   const t = getCopy(lang);
@@ -56,7 +57,6 @@ export function AdminPlacesPanel({ lang }: { lang: Language }) {
   const [form, setForm] = useState<VerifiedPlaceFormInput>(emptyFormInput);
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
   const errorText: Record<VerifiedPlaceValidationError, string> = {
@@ -102,29 +102,6 @@ export function AdminPlacesPanel({ lang }: { lang: Language }) {
 
   const set = <K extends keyof VerifiedPlaceFormInput>(key: K, value: VerifiedPlaceFormInput[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
-
-  const useMyLocation = () => {
-    if (!navigator.geolocation) {
-      setFormError(t.adminPlaceLocationFailed);
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false);
-        setForm((prev) => ({
-          ...prev,
-          lat: pos.coords.latitude.toFixed(6),
-          lng: pos.coords.longitude.toFixed(6),
-        }));
-      },
-      () => {
-        setLocating(false);
-        setFormError(t.adminPlaceLocationFailed);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -218,25 +195,13 @@ export function AdminPlacesPanel({ lang }: { lang: Language }) {
             <span className="text-xs font-bold text-slate-700">{t.adminPlaceAddress}</span>
             <input className={inputCls} value={form.address} maxLength={300} onChange={(e) => set('address', e.target.value)} />
           </label>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-slate-700">{t.adminPlaceLat}</span>
-              <input className={inputCls} inputMode="decimal" dir="ltr" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
-            </label>
-            <label className="block space-y-1">
-              <span className="text-xs font-bold text-slate-700">{t.adminPlaceLng}</span>
-              <input className={inputCls} inputMode="decimal" dir="ltr" value={form.lng} onChange={(e) => set('lng', e.target.value)} />
-            </label>
-          </div>
-          <button
-            type="button"
-            onClick={useMyLocation}
-            disabled={locating}
-            className="min-h-[40px] px-3 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 hover:bg-slate-50 disabled:opacity-50"
-          >
-            {locating ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <LocateFixed className="w-4 h-4" aria-hidden="true" />}
-            {t.adminPlaceUseMyLocation}
-          </button>
+          <LocationPicker
+            key={editingId}
+            lang={lang}
+            value={form.lat && form.lng ? { lat: Number(form.lat), lng: Number(form.lng) } : null}
+            onChange={(p) => setForm((prev) => ({ ...prev, lat: String(p.lat), lng: String(p.lng) }))}
+            onName={(name) => setForm((prev) => (prev.name.trim() ? prev : { ...prev, name: name.slice(0, 200) }))}
+          />
           <label className="block space-y-1">
             <span className="text-xs font-bold text-slate-700">{t.adminPlaceDescription}</span>
             <textarea

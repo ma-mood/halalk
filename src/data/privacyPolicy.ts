@@ -48,14 +48,15 @@ export const PRIVACY_POLICY: Record<Language, PrivacyPolicyText> = {
       {
         title: 'معرّف مجهول',
         body: [
-          'عند الإبلاغ عن منتج أو مراسلتنا أو اقتراح مكان أو إضافته أو تقييمه أو التصويت عليه، ينشئ التطبيق معرّفاً مجهولاً عبر Firebase Authentication (من Google) لمنع التكرار والإزعاج. لا يحتوي هذا المعرّف على اسمك أو بريدك، ولا يُنشأ لمجرد التصفح.',
+          'عند الإبلاغ عن منتج أو إرساله للمراجعة أو مراسلتنا أو اقتراح مكان أو إضافته أو تقييمه أو التصويت عليه، ينشئ التطبيق معرّفاً مجهولاً عبر Firebase Authentication (من Google) لمنع التكرار والإزعاج. لا يحتوي هذا المعرّف على اسمك أو بريدك، ولا يُنشأ لمجرد التصفح.',
         ],
       },
       {
         title: 'ما يُحفظ على خوادمنا (Firebase Firestore من Google)',
         body: [
+          'المنتجات التي ترسلها للمراجعة: رقم الباركود والاسم والمكونات وصورة الملصق، مع المعرّف. لا يقرؤها إلا المشرف، ولا يُنشر المنتج إلا بعد موافقته ودون معرّفك. تُحذف الصورة بعد المراجعة.',
           'البلاغات عن المنتجات: رقم الباركود والسبب والملاحظة وصورة الملصق التي تلتقطها، مع المعرّف. لا يقرؤها إلا المشرف.',
-          'اقتراحات الأماكن: الاسم والنوع والعنوان والموقع والملاحظة، مع المعرّف. لا يقرؤها إلا المشرف، ولا يُنشر المكان إلا بعد موافقته.',
+          'اقتراحات الأماكن: الاسم والنوع والعنوان والموقع أو رابط الخريطة والملاحظة، مع المعرّف. لا يقرؤها إلا المشرف، ولا يُنشر المكان إلا بعد موافقته.',
           'الأماكن التي تضيفها من زر «إضافة مكان» داخل الخريطة تظهر لكل المستخدمين فوراً بوصفها «غير موثقة» (الاسم والموقع والملاحظات وصورة الشهادة إن أضفتها).',
           'أصوات «تأكيد» و«بلاغ» على الأماكن، مرة واحدة لكل معرّف. أما تأكيدك للمنتجات فيبقى على جهازك.',
           'تقييمات الأماكن، مع المعرّف: النجوم تظهر للجميع، والتعليق لا يظهر إلا بعد مراجعة المشرف.',
@@ -124,14 +125,15 @@ export const PRIVACY_POLICY: Record<Language, PrivacyPolicyText> = {
       {
         title: 'Anonymous ID',
         body: [
-          'When you report a product, message us, or suggest, add, rate or vote on a place, the app creates an anonymous ID through Firebase Authentication (by Google) to prevent duplicates and spam. It contains no name or email, and it is not created just by browsing.',
+          'When you report a product or send one for review, message us, or suggest, add, rate or vote on a place, the app creates an anonymous ID through Firebase Authentication (by Google) to prevent duplicates and spam. It contains no name or email, and it is not created just by browsing.',
         ],
       },
       {
         title: 'Stored on our servers (Google Firebase Firestore)',
         body: [
+          'Products you send for review: barcode, name, ingredients and the label photo, with the ID. Only the admin can read them, and a product is published only after approval and without your ID. The photo is deleted after review.',
           'Product reports: barcode, reason, note and the label photo you take, with the ID. Only the admin can read them.',
-          'Place suggestions: name, type, address, location and note, with the ID. Only the admin can read them, and a place is published only after approval.',
+          'Place suggestions: name, type, address, location or map link, and note, with the ID. Only the admin can read them, and a place is published only after approval.',
           'Places you add with the map\'s "Add place" button are shown to all users right away as "unverified" (name, location, notes and a certificate photo if you add one).',
           '"Confirm" and "report" votes on places, one per ID. When you confirm a product, that stays on your device.',
           'Place ratings, with the ID: stars are shown to everyone, and a comment is shown only after the admin reviews it.',

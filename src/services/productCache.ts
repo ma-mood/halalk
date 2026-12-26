@@ -44,7 +44,7 @@ function toIsoString(value: unknown): string {
   return new Date().toISOString();
 }
 
-function sanitizeProductForFirestore(
+export function sanitizeProductForFirestore(
   product: Omit<CachedProduct, 'created_at' | 'last_verified' | 'storageBackend'>,
   uid: string
 ) {
@@ -146,6 +146,7 @@ export async function getCachedProduct(barcode: string): Promise<CacheLookupResu
         status: computeCacheStatus(Number(data.verified_count ?? 0)),
         halal_logo_detected: Boolean(data.halal_logo_detected),
         halal_logo_text: data.halal_logo_text ? String(data.halal_logo_text) : '',
+        admin_reviewed: data.admin_reviewed === true,
         createdByUid: data.createdByUid ? String(data.createdByUid) : undefined,
         storageBackend: 'firestore',
       };
@@ -235,6 +236,8 @@ export async function saveCachedProduct(
           status: 'unverified',
           halal_logo_detected: payload.halal_logo_detected,
           halal_logo_text: payload.halal_logo_text,
+          // An automatic result replaces the reviewed one, so the badge must go too.
+          ...(existingSnap.data().admin_reviewed ? { admin_reviewed: false } : {}),
           last_verified: serverTimestamp(),
         });
       }

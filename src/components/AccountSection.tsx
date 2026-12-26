@@ -3,13 +3,15 @@ import { onAuthStateChanged, type User } from 'firebase/auth';
 import { Loader2, LogOut, Trash2, UserRound } from 'lucide-react';
 import { auth, signOutUser } from '../firebase';
 import { getCopy } from '../lib/i18n';
-import { validateAccountForm, type AccountFormError, type AuthErrorKind, type UserProfile } from '../lib/userProfile';
+import { isValidEmail,
+  validateAccountForm, type AccountFormError, type AuthErrorKind, type UserProfile } from '../lib/userProfile';
 import {
   continueWithGoogle,
   deleteMyAccount,
   isRealAccount,
   loadMyProfile,
   setUpdatesConsent,
+  sendPasswordReset,
   signInWithEmail,
   signUpWithEmail,
 } from '../services/account';
@@ -36,6 +38,7 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [showPassword, setShowPassword] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [showPolicy, setShowPolicy] = useState(false);
 
@@ -52,6 +55,7 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
     recent_login: t.accountErrRecent,
     provider_disabled: t.accountErrDisabled,
     network: t.accountErrNetwork,
+    too_many: t.accountErrTooMany,
     unknown: t.accountErrUnknown,
   };
 
@@ -96,6 +100,20 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
     }
     if (mode === 'signup') setNotice(t.accountVerifyNote);
     resetForm();
+  };
+
+  const forgotPassword = async () => {
+    setNotice(null);
+    if (!isValidEmail(email)) {
+      setError(t.accountErrEmail);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    const res = await sendPasswordReset(email, lang);
+    setBusy(false);
+    if (res.ok) setNotice(t.accountResetSent);
+    else setError(authErrorText[res.error]);
   };
 
   const google = async () => {
@@ -248,7 +266,7 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
           <p className="text-xs text-slate-500">{privacyLink}</p>
         </div>
       ) : (
-        <form onSubmit={submitEmail} className="space-y-3">
+        <form onSubmit={submitEmail} noValidate className="space-y-3">
           {mode === 'signup' && (
             <label className="block space-y-1">
               <span className="text-xs font-bold text-slate-700">{t.accountName}</span>
@@ -257,7 +275,7 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
           )}
           <label className="block space-y-1">
             <span className="text-xs font-bold text-slate-700">{t.accountEmail}</span>
-            <input className={inputCls} type="email" dir="ltr" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input className={inputCls} type="email" dir="ltr" autoComplete="username" autoCapitalize="none" spellCheck={false} value={email} onChange={(e) => setEmail(e.target.value)} />
           </label>
           <label className="block space-y-1">
             <span className="text-xs font-bold text-slate-700">
@@ -266,12 +284,18 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
             </span>
             <input
               className={inputCls}
-              type="password"
+              type={showPassword ? 'text' : 'password'}
+              autoCapitalize="none"
+              spellCheck={false}
               dir="ltr"
               autoComplete={mode === 'signup' ? 'new-password' : 'current-password'}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
+          </label>
+          <label className="flex items-center gap-2.5 min-h-[32px] text-sm text-slate-800">
+            <input type="checkbox" className="w-4 h-4" checked={showPassword} onChange={(e) => setShowPassword(e.target.checked)} />
+            <span>{t.accountShowPassword}</span>
           </label>
           {mode === 'signup' && (
             <>
@@ -294,6 +318,16 @@ export function AccountSection({ lang, adminOnly = false }: { lang: Language; ad
             {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             {mode === 'signup' ? t.accountSubmitCreate : t.accountSubmitSignIn}
           </button>
+          {mode === 'signin' && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void forgotPassword()}
+              className="w-full min-h-[44px] text-sm text-teal-800 font-bold underline disabled:opacity-50"
+            >
+              {t.accountForgot}
+            </button>
+          )}
           {!adminOnly && (
             <>
           <div className="text-center text-xs text-slate-500">{t.accountOr}</div>

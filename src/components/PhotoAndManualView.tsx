@@ -696,6 +696,16 @@ export function PhotoAndManualView({
             />
           </div>
 
+          <div className="rounded-xl bg-teal-50 border border-teal-200 p-4 space-y-2 text-xs text-slate-700 leading-relaxed">
+            <p className="text-sm font-bold text-teal-900">{t.pasteGuideTitle}</p>
+            <ol className="list-decimal ps-5 space-y-1">
+              <li>{t.pasteGuideStep1}</li>
+              <li>{t.pasteGuideStep2}</li>
+              <li>{t.pasteGuideStep3}</li>
+            </ol>
+            <p className="font-semibold text-amber-900">{t.pasteGuideCheck}</p>
+          </div>
+
           <div>
             <label
               htmlFor="manual-ingredients-textarea"

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Loader2, LocateFixed, Send, X } from 'lucide-react';
+import { Loader2, Send, X } from 'lucide-react';
 import { getCopy } from '../lib/i18n';
 import {
   SUGGESTION_PLACE_TYPES,
@@ -10,6 +10,7 @@ import {
 import { submitPlaceSuggestion } from '../services/placeSuggestions';
 import type { Language } from '../types/halal';
 import { verifiedPlaceTypeLabel } from './AdminPlacesPanel';
+import { LocationPicker } from './LocationPicker';
 
 const inputCls =
   'w-full min-h-[44px] px-3 py-2 rounded-xl border border-slate-300 bg-white text-sm text-slate-900 focus:border-teal-700 focus:outline-none';
@@ -27,34 +28,10 @@ export function SuggestPlaceDialog({
   const t = getCopy(lang);
   const [form, setForm] = useState<SuggestionFormInput>(emptySuggestionInput);
   const [busy, setBusy] = useState(false);
-  const [locating, setLocating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const set = <K extends keyof SuggestionFormInput>(key: K, value: SuggestionFormInput[K]) =>
     setForm((prev) => ({ ...prev, [key]: value }));
-
-  const useMyLocation = () => {
-    if (!navigator.geolocation) {
-      setError(t.adminPlaceLocationFailed);
-      return;
-    }
-    setLocating(true);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        setLocating(false);
-        setForm((prev) => ({
-          ...prev,
-          lat: pos.coords.latitude.toFixed(6),
-          lng: pos.coords.longitude.toFixed(6),
-        }));
-      },
-      () => {
-        setLocating(false);
-        setError(t.adminPlaceLocationFailed);
-      },
-      { enableHighAccuracy: true, timeout: 10000 }
-    );
-  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -134,25 +111,17 @@ export function SuggestPlaceDialog({
           <span className="text-xs font-bold text-slate-700">{t.adminPlaceAddress}</span>
           <input className={inputCls} value={form.address} maxLength={300} onChange={(e) => set('address', e.target.value)} />
         </label>
-        <div className="grid grid-cols-2 gap-2">
-          <label className="block space-y-1">
-            <span className="text-xs font-bold text-slate-700">{t.adminPlaceLat}</span>
-            <input className={inputCls} inputMode="decimal" dir="ltr" value={form.lat} onChange={(e) => set('lat', e.target.value)} />
-          </label>
-          <label className="block space-y-1">
-            <span className="text-xs font-bold text-slate-700">{t.adminPlaceLng}</span>
-            <input className={inputCls} inputMode="decimal" dir="ltr" value={form.lng} onChange={(e) => set('lng', e.target.value)} />
-          </label>
-        </div>
-        <button
-          type="button"
-          onClick={useMyLocation}
-          disabled={locating}
-          className="min-h-[40px] px-3 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-800 inline-flex items-center gap-1.5 hover:bg-slate-50 disabled:opacity-50"
-        >
-          {locating ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <LocateFixed className="w-4 h-4" aria-hidden="true" />}
-          {t.adminPlaceUseMyLocation}
-        </button>
+        <LocationPicker
+          lang={lang}
+          acceptLinkOnly
+          value={form.lat && form.lng ? { lat: Number(form.lat), lng: Number(form.lng) } : null}
+          onChange={(p) => setForm((prev) => ({ ...prev, lat: String(p.lat), lng: String(p.lng) }))}
+          onLinkOnly={(url) =>
+            // A new short link replaces an older spot, so the two can never disagree.
+            setForm((prev) => (url ? { ...prev, mapLink: url, lat: '', lng: '' } : { ...prev, mapLink: '' }))
+          }
+          onName={(name) => setForm((prev) => (prev.name.trim() ? prev : { ...prev, name: name.slice(0, 200) }))}
+        />
         <label className="block space-y-1">
           <span className="text-xs font-bold text-slate-700">{t.suggestPlaceNote}</span>
           <textarea

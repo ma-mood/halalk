@@ -70,3 +70,15 @@ test('suggestions: duplicate check matches same name nearby, ignores far or diff
   assert.equal(isSameAsVerified(suggestion(), { ...v, lat: 35.8 }), false);
   assert.equal(isSameAsVerified(suggestion(), { ...v, name: 'Other' }), false);
 });
+
+test('suggestions: a short map link is enough, and unsafe links are dropped', () => {
+  const link = 'https://maps.app.goo.gl/SFuKCoL5QbTWrVQB6';
+  const r = buildSuggestionFields({ ...base, lat: '', lng: '', mapLink: link });
+  assert.equal(r.ok, true);
+  if (r.ok) assert.deepEqual([r.fields.lat, r.fields.lng, r.fields.mapLink], [null, null, link]);
+  assert.equal(buildSuggestionFields({ ...base, lat: '', lng: '', mapLink: 'https://evil.example/' }).ok, false);
+
+  const stored = { name: 'A', type: 'restaurant', lat: null, lng: null };
+  assert.equal(parsePlaceSuggestion('x', { ...stored, mapLink: link }, '')?.mapLink, link);
+  assert.equal(parsePlaceSuggestion('x', { ...stored, mapLink: 'javascript:alert(1)' }, ''), null);
+});

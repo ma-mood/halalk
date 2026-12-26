@@ -4,6 +4,7 @@
  * Approving copies the place into `verifiedPlaces`, so nothing a user sends
  * is public until the admin approves it.
  */
+import { isStorableMapLink } from './mapLink';
 import type { VerifiedPlace, VerifiedPlaceFields } from './verifiedPlaces';
 
 export const PLACE_SUGGESTIONS_COLLECTION = 'placeSuggestions';
@@ -21,8 +22,10 @@ export interface PlaceSuggestion {
   name: string;
   type: SuggestionPlaceType;
   address: string;
-  lat: number;
-  lng: number;
+  /** Null when the person only sent a short map link; the admin sets the spot before approving. */
+  lat: number | null;
+  lng: number | null;
+  mapLink?: string;
   note: string;
   suggestedByUid: string;
   status: SuggestionStatus;
@@ -35,6 +38,8 @@ export interface SuggestionFormInput {
   address: string;
   lat: string;
   lng: string;
+  /** A Google/Apple map link whose location could not be read here. */
+  mapLink?: string;
   note: string;
 }
 
@@ -42,8 +47,9 @@ export interface SuggestionFields {
   name: string;
   type: SuggestionPlaceType;
   address: string;
-  lat: number;
-  lng: number;
+  lat: number | null;
+  lng: number | null;
+  mapLink?: string;
   note: string;
 }
 
@@ -75,7 +81,11 @@ export function buildSuggestionFields(
 
   const latRaw = input.lat.trim();
   const lngRaw = input.lng.trim();
-  if (!latRaw || !lngRaw) return { ok: false, error: 'coords_required' };
+  const mapLink = input.mapLink && isStorableMapLink(input.mapLink) ? input.mapLink : '';
+  if (!latRaw || !lngRaw) {
+    if (!mapLink) return { ok: false, error: 'coords_required' };
+    return { ok: true, fields: { name, type: input.type, address, lat: null, lng: null, mapLink, note } };
+  }
   const lat = Number(latRaw);
   const lng = Number(lngRaw);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
@@ -89,6 +99,7 @@ export function buildSuggestionFields(
       address,
       lat: Number(lat.toFixed(6)),
       lng: Number(lng.toFixed(6)),
+      ...(mapLink ? { mapLink } : {}),
       note,
     },
   };
@@ -102,15 +113,19 @@ export function parsePlaceSuggestion(
   const type = d.type as SuggestionPlaceType;
   if (!SUGGESTION_PLACE_TYPES.includes(type)) return null;
   if (typeof d.name !== 'string' || !d.name) return null;
-  if (typeof d.lat !== 'number' || typeof d.lng !== 'number') return null;
+  const hasPoint = typeof d.lat === 'number' && typeof d.lng === 'number';
+  // Checked again here because the admin opens this link.
+  const mapLink = typeof d.mapLink === 'string' && isStorableMapLink(d.mapLink) ? d.mapLink : undefined;
+  if (!hasPoint && !mapLink) return null;
   const status = d.status as SuggestionStatus;
   return {
     id,
     name: d.name,
     type,
     address: typeof d.address === 'string' ? d.address : '',
-    lat: d.lat,
-    lng: d.lng,
+    lat: hasPoint ? (d.lat as number) : null,
+    lng: hasPoint ? (d.lng as number) : null,
+    mapLink,
     note: typeof d.note === 'string' ? d.note : '',
     suggestedByUid: typeof d.suggestedByUid === 'string' ? d.suggestedByUid : '',
     status: status === 'approved' || status === 'rejected' ? status : 'pending',
@@ -135,6 +150,8 @@ export function suggestionToVerifiedFields(s: PlaceSuggestion): VerifiedPlaceFie
 export function isSameAsVerified(s: PlaceSuggestion, p: VerifiedPlace): boolean {
   return (
     s.name.trim().toLowerCase() === p.name.trim().toLowerCase() &&
+    s.lat !== null &&
+    s.lng !== null &&
     p.lat !== null &&
     p.lng !== null &&
     Math.abs(s.lat - p.lat) < 0.0005 &&

@@ -11,6 +11,7 @@ import {
 } from '../services/placeSuggestions';
 import type { Language } from '../types/halal';
 import { verifiedPlaceTypeLabel } from './AdminPlacesPanel';
+import { LocationPicker } from './LocationPicker';
 
 /**
  * Pending place suggestions. Rendered by AdminPlacesPanel, which already
@@ -31,11 +32,18 @@ export function AdminSuggestionsPanel({
   const [failed, setFailed] = useState(false);
   const [busyId, setBusyId] = useState<string | null>(null);
 
+  // Suggestions sent as a short link only: the admin sets the spot here before approving.
+  const setPoint = (id: string, lat: number, lng: number) =>
+    setItems((prev) => prev.map((x) => (x.id === id ? { ...x, lat, lng } : x)));
+  const [linkOnlyIds, setLinkOnlyIds] = useState<string[]>([]);
+
   const load = async () => {
     setLoading(true);
     setFailed(false);
     try {
-      setItems(await listPendingSuggestions());
+      const list = await listPendingSuggestions();
+      setItems(list);
+      setLinkOnlyIds(list.filter((s) => s.lat === null).map((s) => s.id));
     } catch {
       setFailed(true);
     } finally {
@@ -106,21 +114,32 @@ export function AdminSuggestionsPanel({
               <p className="text-sm font-bold text-slate-900 font-jp">{s.name}</p>
               {s.address && <p className="text-xs text-slate-600">{s.address}</p>}
               {s.note && <p className="text-sm text-slate-700 whitespace-pre-wrap">{s.note}</p>}
-              <a
-                href={buildGoogleMapsPinUrl(s.lat, s.lng)}
-                target="_blank"
-                rel="noopener noreferrer"
-                dir="ltr"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-teal-800 hover:underline"
-              >
-                <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
-                {s.lat}, {s.lng}
-              </a>
+              {(s.mapLink || (s.lat !== null && s.lng !== null)) && (
+                <a
+                  href={s.mapLink ?? buildGoogleMapsPinUrl(s.lat!, s.lng!)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-teal-800 hover:underline"
+                >
+                  <MapPin className="w-3.5 h-3.5" aria-hidden="true" />
+                  {t.adminSuggestionOpenMap}
+                </a>
+              )}
+              {linkOnlyIds.includes(s.id) && (
+                <div className="rounded-xl bg-amber-50 border border-amber-200 p-3 space-y-2">
+                  <p className="text-xs font-semibold text-amber-900">{t.adminSuggestionNeedsLocation}</p>
+                  <LocationPicker
+                    lang={lang}
+                    value={s.lat !== null && s.lng !== null ? { lat: s.lat, lng: s.lng } : null}
+                    onChange={(p) => setPoint(s.id, p.lat, p.lng)}
+                  />
+                </div>
+              )}
               {duplicate && <p className="text-xs font-semibold text-amber-800">{t.adminSuggestionDuplicate}</p>}
               <div className="flex gap-2 pt-1">
                 <button
                   type="button"
-                  disabled={busyId === s.id}
+                  disabled={busyId === s.id || s.lat === null}
                   onClick={() => void decide(s, true)}
                   className="flex-1 min-h-[44px] rounded-xl bg-emerald-600 text-white text-xs font-bold flex items-center justify-center gap-1.5 hover:bg-emerald-700 disabled:opacity-50"
                 >

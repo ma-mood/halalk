@@ -807,3 +807,146 @@ test('rate limits: one batch CANNOT carry several messages, reports or suggestio
     await assertFails(b.commit());
   }
 });
+
+test('suggestions: a map link alone is accepted, but only from Google or Apple Maps', async () => {
+  const only = (mapLink: unknown) => ({ lat: null, lng: null, mapLink });
+  await assertFails(suggest(anonymous(), 'anonUid', only('https://evil.example/maps')));
+  await assertFails(suggest(anonymous(), 'anonUid', only('https://google.com.evil.example/maps/x')));
+  await assertFails(suggest(anonymous(), 'anonUid', only('javascript:alert(1)//https://maps.app.goo.gl/x')));
+  await assertFails(suggest(anonymous(), 'anonUid', only('https://maps.app.goo.gl/x y')));
+  await assertFails(suggest(anonymous(), 'anonUid', only(`https://maps.app.goo.gl/${'x'.repeat(500)}`)));
+  await assertFails(suggest(anonymous(), 'anonUid', { lat: null, mapLink: 'https://maps.app.goo.gl/abc' }));
+  await assertSucceeds(suggest(anonymous(), 'anonUid', only('https://maps.app.goo.gl/SFuKCoL5QbTWrVQB6?g_st=ic')));
+  await assertSucceeds(suggest(regular(), 'regularUid', only('https://maps.apple/p/abcDEF')));
+  // Approving still needs a real location: a public place cannot be saved without one.
+  const a = admin();
+  const b = writeBatch(a);
+  b.set(doc(a, 'verifiedPlaces', 'fromlink1'), {
+    name: 'A', type: 'restaurant', address: '', lat: null, lng: null, description: '', active: true,
+    createdByUid: 'adminUid', createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
+  });
+  await assertFails(b.commit());
+});
+
+// ---------------------------------------------------------------------------
+// Products sent by users (private until the admin sets the verdict)
+// ---------------------------------------------------------------------------
+const NEW_BARCODE = '4900000000009';
+
+function submissionDoc(uid: string, overrides: Record<string, unknown> = {}) {
+  return {
+    barcode: NEW_BARCODE,
+    name: 'クッキー',
+    ingredients_text: '小麦粉、砂糖',
+    photo: 'data:image/jpeg;base64,AAAA',
+    submittedByUid: uid,
+    status: 'pending',
+    created_at: serverTimestamp(),
+    ...overrides,
+  };
+}
+
+function sendProduct(
+  db: ReturnType<typeof regular>,
+  uid: string,
+  overrides: Record<string, unknown> = {},
+  submissionCount = 1
+) {
+  const b = writeBatch(db);
+  b.set(doc(db, 'productSubmissionRateLimits', uid), { uid, submissionCount, lastSubmittedAt: serverTimestamp() });
+  b.set(doc(db, 'productSubmissions', `${uid}_${submissionCount}`), submissionDoc(uid, overrides));
+  return b.commit();
+}
+
+function reviewProduct(
+  db: ReturnType<typeof regular>,
+  uid: string,
+  status: string,
+  opts: { publish?: boolean; photo?: string; extra?: Record<string, unknown> } = {}
+) {
+  const b = writeBatch(db);
+  if (opts.publish) {
+    b.set(doc(db, 'products', NEW_BARCODE), productDoc({
+      barcode: NEW_BARCODE, verdict: 'halal', source: 'user_photo', admin_reviewed: true, createdByUid: uid,
+      created_at: serverTimestamp(), last_verified: serverTimestamp(),
+    }));
+  }
+  b.update(doc(db, 'productSubmissions', 'anonUid_1'), {
+    status, photo: opts.photo ?? '', reviewedByUid: uid, reviewed_at: serverTimestamp(), ...opts.extra,
+  });
+  return b.commit();
+}
+
+test('products from users: anyone CAN send one, and nothing becomes public', async () => {
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid'));
+  const visitor = env.unauthenticatedContext().firestore();
+  const snap = await assertSucceeds(getDoc(doc(visitor, 'products', NEW_BARCODE)));
+  if (snap.exists()) throw new Error('the product leaked to the public list');
+  await assertFails(setDoc(doc(visitor, 'productSubmissions', 'nobody_1'), submissionDoc('nobody')));
+});
+
+test('products from users: CANNOT send a verdict, approve themselves, or pose as someone else', async () => {
+  await assertFails(sendProduct(anonymous(), 'anonUid', { verdict: 'halal' }));
+  await assertFails(sendProduct(anonymous(), 'anonUid', { status: 'approved' }));
+  await assertFails(sendProduct(anonymous(), 'anonUid', { submittedByUid: 'regularUid' }));
+  await assertFails(sendProduct(anonymous(), 'anonUid', { reviewedByUid: 'anonUid' }));
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid'));
+  await assertFails(reviewProduct(anonymous(), 'anonUid', 'approved', { publish: true }));
+  await assertFails(reviewProduct(regular(), 'regularUid', 'approved', { publish: true }));
+  await assertFails(reviewProduct(regular(), 'regularUid', 'rejected'));
+});
+
+test('products from users: bad barcode, photo or size, empty, or already public are refused', async () => {
+  const bad = [
+    { barcode: 'abc12345' },
+    { barcode: BARCODE }, // already in products
+    { photo: 'data:image/svg+xml;base64,AAAA' },
+    { photo: 'https://evil.example/x.jpg' },
+    { photo: 'data:image/jpeg;base64,' + 'A'.repeat(900_000) },
+    { name: '' },
+    { ingredients_text: 'x'.repeat(3001) },
+    { photo: '', ingredients_text: '' },
+  ];
+  for (const o of bad) await assertFails(sendProduct(anonymous(), 'anonUid', o));
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid', { photo: 'data:image/jpeg;base64,' + 'A'.repeat(600_000) }));
+});
+
+test('products from users: one per minute, one per batch', async () => {
+  const db = anonymous();
+  await assertFails(setDoc(doc(db, 'productSubmissions', 'anonUid_1'), submissionDoc('anonUid')));
+  const b = writeBatch(db);
+  b.set(doc(db, 'productSubmissionRateLimits', 'anonUid'), { uid: 'anonUid', submissionCount: 1, lastSubmittedAt: serverTimestamp() });
+  b.set(doc(db, 'productSubmissions', 'anonUid_1'), submissionDoc('anonUid'));
+  b.set(doc(db, 'productSubmissions', 'anonUid_2'), submissionDoc('anonUid'));
+  await assertFails(b.commit());
+  await assertSucceeds(sendProduct(db, 'anonUid'));
+  await assertFails(sendProduct(db, 'anonUid', {}, 2));
+});
+
+test('products from users: only the admin can read them', async () => {
+  const { collection, getDocs } = await import('firebase/firestore');
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid'));
+  await assertFails(getDoc(doc(anonymous(), 'productSubmissions', 'anonUid_1')));
+  await assertFails(getDocs(collection(regular(), 'productSubmissions')));
+  await assertSucceeds(getDocs(collection(admin(), 'productSubmissions')));
+});
+
+test('products from users: admin approves and publishes together; the photo must go; content is fixed', async () => {
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid'));
+  await assertFails(reviewProduct(admin(), 'adminUid', 'approved')); // no public product
+  await assertFails(reviewProduct(admin(), 'adminUid', 'approved', { publish: true, photo: 'data:image/jpeg;base64,AAAA' }));
+  await assertFails(reviewProduct(admin(), 'adminUid', 'approved', { publish: true, extra: { name: 'changed' } }));
+  await assertSucceeds(reviewProduct(admin(), 'adminUid', 'approved', { publish: true }));
+  await assertFails(reviewProduct(admin(), 'adminUid', 'rejected')); // already reviewed
+  // The reviewed badge and verdict stay out of reach for everyone else.
+  const ref = doc(regular(), 'products', NEW_BARCODE);
+  await assertFails(updateDoc(ref, { admin_reviewed: false, last_verified: serverTimestamp() }));
+  await assertFails(updateDoc(ref, { verdict: 'haram', last_verified: serverTimestamp() }));
+});
+
+test('products from users: admin CAN reject, and nothing is published', async () => {
+  await assertSucceeds(sendProduct(anonymous(), 'anonUid'));
+  await assertSucceeds(reviewProduct(admin(), 'adminUid', 'rejected'));
+  const snap = await getDoc(doc(admin(), 'products', NEW_BARCODE));
+  if (snap.exists()) throw new Error('a rejected product was published');
+});

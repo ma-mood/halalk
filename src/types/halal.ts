@@ -94,6 +94,8 @@ export interface CachedProduct {
   status: CacheStatus;
   halal_logo_detected?: boolean;
   halal_logo_text?: string;
+  /** The verdict was set by the admin after checking a product sent by a user. */
+  admin_reviewed?: boolean;
   createdByUid?: string;
   storageBackend?: 'firestore' | 'local';
 }

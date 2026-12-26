@@ -29,6 +29,7 @@ import { testUserGeminiKey } from '../services/geminiBrowserService';
 import { loadNearbyAlertState, setNearbyAlertEnabled } from '../services/nearbyAlert';
 import type { Language } from '../types/halal';
 import { AdminPlacesPanel } from './AdminPlacesPanel';
+import { AdminProductsPanel } from './AdminProductsPanel';
 import { AdminReportsPanel } from './AdminReportsPanel';
 import { TrialCounterBadge } from './TrialCounterBadge';
 
@@ -100,6 +101,21 @@ export function SettingsView({ lang, onBack }: SettingsViewProps) {
     setShowSecret(false);
     setFeedback({ type: 'success', text: t.settingsRemovedOk });
   };
+
+  // ?admin opens a page of its own, sign-in first. The Gemini key field also looks
+  // like a password field, so the two must never share a screen here.
+  if (!ACCOUNTS_ENABLED && isAdminEntry()) {
+    return (
+      <div className="max-w-3xl mx-auto space-y-6">
+        <AccountSection lang={lang} adminOnly />
+        <AdminMessagesPanel lang={lang} />
+        <AdminProductsPanel lang={lang} />
+        <AdminReportsPanel lang={lang} />
+        <AdminPlacesPanel lang={lang} />
+        <ContactSection lang={lang} />
+      </div>
+    );
+  }
 
   return (
     <div className="max-w-3xl mx-auto space-y-6">
@@ -294,11 +310,13 @@ export function SettingsView({ lang, onBack }: SettingsViewProps) {
 
       <ContactSection lang={lang} />
 
-      {/* Public accounts are off for now; ?admin shows a sign-in form for the admin only */}
-      {(ACCOUNTS_ENABLED || isAdminEntry()) && <AccountSection lang={lang} adminOnly={!ACCOUNTS_ENABLED} />}
+      {ACCOUNTS_ENABLED && <AccountSection lang={lang} />}
 
       {/* Admin-only: "Contact us" inbox */}
       <AdminMessagesPanel lang={lang} />
+
+      {/* Admin-only: products sent by users */}
+      <AdminProductsPanel lang={lang} />
 
       {/* Admin-only: user reports review (renders nothing for regular users) */}
       <AdminReportsPanel lang={lang} />

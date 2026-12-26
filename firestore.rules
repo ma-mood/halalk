@@ -69,8 +69,9 @@ service cloud.firestore {
           'ingredients', 'allergen_notices', 'verdict', 'verdict_details', 'source',
           'verified_count', 'report_count', 'last_verified',
           'created_at', 'status', 'halal_logo_detected',
-          'halal_logo_text', 'createdByUid'
+          'halal_logo_text', 'createdByUid', 'admin_reviewed'
         ])
+        && (!('admin_reviewed' in data) || data.admin_reviewed is bool)
         && data.barcode is string && data.barcode == barcode
         && isValidId(data.barcode)
         && data.name_ja is string && data.name_ja.size() <= 200
@@ -124,7 +125,7 @@ service cloud.firestore {
           'name_ja', 'name_en', 'manufacturer', 'ingredients', 'allergen_notices',
           'verdict', 'verdict_details', 'source', 'verified_count',
           'report_count', 'last_verified', 'status',
-          'halal_logo_detected', 'halal_logo_text'
+          'halal_logo_detected', 'halal_logo_text', 'admin_reviewed'
         ])
         && incoming().verified_count >= 0 && incoming().verified_count <= 1
         && incoming().report_count == 0
@@ -418,6 +419,12 @@ service cloud.firestore {
     // or review them. Approving copies the place into verifiedPlaces (same
     // batch), so nothing a user sends is public until an admin approves it.
     // ---------------------------------------------------------------------
+    // Links the admin will open: Google Maps and Apple Maps addresses only.
+    function isValidMapLink(link) {
+      return link is string && link.size() <= 500
+        && link.matches('^https://(maps[.]app[.]goo[.]gl/|goo[.]gl/maps/|maps[.]apple/|maps[.]apple[.]com/|(www[.]|maps[.])?google[.](com|[a-z]{2}|com?[.][a-z]{2})/maps)[^ \\t\\r\\n]*$');
+    }
+
     function isValidPlaceSuggestion(data) {
       return data.keys().hasAll([
           'name', 'type', 'address', 'lat', 'lng', 'note',
@@ -425,14 +432,19 @@ service cloud.firestore {
         ])
         && data.keys().hasOnly([
           'name', 'type', 'address', 'lat', 'lng', 'note',
-          'suggestedByUid', 'status', 'createdAt',
+          'suggestedByUid', 'status', 'createdAt', 'mapLink',
           'reviewedByUid', 'reviewedAt', 'approvedPlaceId'
         ])
         && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
         && data.type in ['restaurant', 'prayer_room', 'halal_hotel']
         && data.address is string && data.address.size() <= 300
-        && data.lat is number && data.lat >= -90 && data.lat <= 90
-        && data.lng is number && data.lng >= -180 && data.lng <= 180
+        && (!('mapLink' in data) || isValidMapLink(data.mapLink))
+        // A short map link cannot be read by the app: then the admin sets the location.
+        && (
+          (data.lat is number && data.lat >= -90 && data.lat <= 90
+            && data.lng is number && data.lng >= -180 && data.lng <= 180)
+          || (data.lat == null && data.lng == null && 'mapLink' in data)
+        )
         && data.note is string && data.note.size() <= 500
         && isValidUid(data.suggestedByUid)
         && data.status in ['pending', 'approved', 'rejected'];
@@ -706,6 +718,81 @@ service cloud.firestore {
         && isValidUid(uid)
         && isValidRateLimit(incoming(), uid)
         && incoming().uid == existing().uid
+        && incoming().submissionCount == existing().submissionCount + 1
+        && incoming().lastSubmittedAt == request.time
+        && request.time >= existing().lastSubmittedAt + duration.value(60, 's');
+      allow delete: if false;
+    }
+
+    // ---------------------------------------------------------------------
+    // Products sent by users for review. No verdict is accepted from the user.
+    // Only admins can read them. Approving needs the public product (written
+    // under the admin-only product rules) to exist after the same batch, and
+    // any review erases the photo.
+    // ---------------------------------------------------------------------
+    function isValidProductSubmission(data) {
+      return data.keys().hasAll([
+          'barcode', 'name', 'ingredients_text', 'photo',
+          'submittedByUid', 'status', 'created_at'
+        ])
+        && data.keys().hasOnly([
+          'barcode', 'name', 'ingredients_text', 'photo',
+          'submittedByUid', 'status', 'created_at',
+          'reviewedByUid', 'reviewed_at'
+        ])
+        && data.barcode is string && data.barcode.matches('^([0-9]{8}|[0-9]{12,14})$')
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && data.ingredients_text is string && data.ingredients_text.size() <= 3000
+        && data.photo is string && data.photo.size() <= 900000
+        && (data.photo == '' || data.photo.matches('^data:image/jpeg;base64,[A-Za-z0-9+/=]+$'))
+        && isValidUid(data.submittedByUid)
+        && data.status in ['pending', 'approved', 'rejected'];
+    }
+
+    match /productSubmissions/{submissionId} {
+      allow read: if isAdmin();
+
+      // Any signed-in user (anonymous included), at most one per minute, and
+      // only for a barcode that is not public yet (otherwise: send a report).
+      allow create: if isSignedIn()
+        && isValidId(submissionId)
+        && isValidProductSubmission(incoming())
+        && (incoming().photo.size() > 0 || incoming().ingredients_text.size() > 0)
+        && incoming().submittedByUid == request.auth.uid
+        && incoming().status == 'pending'
+        && !('reviewedByUid' in incoming())
+        && !('reviewed_at' in incoming())
+        && incoming().created_at == request.time
+        && !exists(/databases/$(database)/documents/products/$(incoming().barcode))
+        && isSingleSend(submissionId, getAfter(/databases/$(database)/documents/productSubmissionRateLimits/$(request.auth.uid)));
+
+      allow update: if isAdmin()
+        && isValidProductSubmission(incoming())
+        && existing().status == 'pending'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'photo', 'reviewedByUid', 'reviewed_at'])
+        && incoming().photo == ''
+        && incoming().reviewedByUid == request.auth.uid
+        && incoming().reviewed_at == request.time
+        && (
+          incoming().status == 'rejected'
+          || (incoming().status == 'approved'
+            && existsAfter(/databases/$(database)/documents/products/$(incoming().barcode)))
+        );
+
+      allow delete: if isAdmin();
+    }
+
+    match /productSubmissionRateLimits/{uid} {
+      allow get: if isSignedIn() && request.auth.uid == uid;
+      allow list: if false;
+      allow create: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidRateLimit(incoming(), uid)
+        && incoming().submissionCount == 1
+        && incoming().lastSubmittedAt == request.time;
+      allow update: if isSignedIn()
+        && request.auth.uid == uid
+        && isValidRateLimit(incoming(), uid)
         && incoming().submissionCount == existing().submissionCount + 1
         && incoming().lastSubmittedAt == request.time
         && request.time >= existing().lastSubmittedAt + duration.value(60, 's');

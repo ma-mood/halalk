@@ -69,6 +69,7 @@ import type {
   Language,
   OsmPlaceBadge,
 } from '../types/halal';
+import { MapLinkField } from './LocationPicker';
 
 interface HalalMapViewProps {
   lang: Language;
@@ -300,6 +301,8 @@ export function HalalMapView({
   const [newCertPhoto, setNewCertPhoto] = useState('');
   const [submittingPlace, setSubmittingPlace] = useState(false);
   const [addFormNotice, setAddFormNotice] = useState<string | null>(null);
+  // A short link was pasted and no spot chosen since: the pin would be a wrong guess.
+  const [pinMissing, setPinMissing] = useState(false);
 
   const pickingOnMapRef = useRef(false);
   useEffect(() => {
@@ -417,6 +420,7 @@ export function HalalMapView({
           lng: Number(e.latlng.lng.toFixed(6)),
         });
         setPickingOnMap(false);
+        setPinMissing(false);
       }
     });
 
@@ -754,6 +758,10 @@ export function HalalMapView({
   const handleAddPlaceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim() && !newNameEn.trim()) return;
+    if (pinMissing) {
+      setAddFormNotice(t.locShortUnreadable);
+      return;
+    }
 
     setSubmittingPlace(true);
     setAddFormNotice(null);
@@ -956,6 +964,8 @@ export function HalalMapView({
               }
               setShowAddForm((prev) => !prev);
               setPickingOnMap(false);
+              setPinMissing(false);
+              setAddFormNotice(null);
             }}
             className="min-h-[44px] px-4 py-2 rounded-xl bg-slate-900 text-white text-xs sm:text-sm font-bold hover:bg-slate-800 transition-colors inline-flex items-center gap-1.5"
           >
@@ -1215,10 +1225,21 @@ export function HalalMapView({
             </div>
           </div>
 
+          <MapLinkField
+            lang={lang}
+            hasPoint={!pinMissing}
+            onPoint={(point, info) => {
+              setNewPlaceCoords(point);
+              setPinMissing(false);
+              setAddFormNotice(null);
+              mapInstanceRef.current?.setView([point.lat, point.lng], 16, { animate: true });
+              if (info.name) setNewName((prev) => (prev.trim() ? prev : info.name.slice(0, 200)));
+            }}
+            onLinkOnly={(url) => setPinMissing(url !== '')}
+          />
+
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-50 border border-slate-200 p-3">
-            <span className="text-xs font-mono-code text-slate-700 tabular-nums">
-              Lat: {newPlaceCoords.lat}, Lng: {newPlaceCoords.lng}
-            </span>
+            <span className="text-xs text-slate-700">{t.locPinHint}</span>
             <button
               type="button"
               onClick={() => setPickingOnMap(true)}

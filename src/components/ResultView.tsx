@@ -17,6 +17,7 @@ import {
   Loader2,
   Mail,
   MessageSquare,
+  PackagePlus,
   ShieldAlert,
   ThumbsDown,
   ThumbsUp,
@@ -49,6 +50,7 @@ import type {
   ScanHistoryItem,
   VerdictType,
 } from '../types/halal';
+import { AddProductDialog } from './AddProductDialog';
 import { DisclaimerBanner } from './DisclaimerBanner';
 import { GuideDetailModal } from './EducationalGuideView';
 import { TrialCounterBadge } from './TrialCounterBadge';
@@ -176,8 +178,17 @@ export function ResultView({
   const [onlineError, setOnlineError] = useState<string | null>(null);
   const [showStaffCard, setShowStaffCard] = useState(false);
   const [showReportDialog, setShowReportDialog] = useState(false);
+  const [addProductOpen, setAddProductOpen] = useState(false);
+  const [productSent, setProductSent] = useState(false);
   const [copiedJa, setCopiedJa] = useState(false);
   const [copiedEn, setCopiedEn] = useState(false);
+
+  // Open Food Facts products are already found by everyone; public ones need no sending.
+  const canSendProduct =
+    Boolean(scanItem.barcode && cachedProduct) &&
+    cachedProduct?.storageBackend !== 'firestore' &&
+    scanItem.source !== 'openfoodfacts' &&
+    !productSent;
 
   const isSuspicious =
     scanItem.verdict === 'suspicious_high' || scanItem.verdict === 'suspicious_low';
@@ -371,6 +382,45 @@ Thank you very much for your time and assistance.`;
             {t.yourContributionsLabel} {getUserContributionsCount()}
           </span>
         </div>
+      )}
+
+      {/* A result kept on this device only: offer to send it for review */}
+      {canSendProduct && (
+        <button
+          type="button"
+          onClick={() => setAddProductOpen(true)}
+          className="w-full min-h-[48px] px-4 py-2 rounded-2xl border border-dashed border-teal-400 bg-teal-50/50 text-sm font-bold text-teal-900 hover:bg-teal-50 flex items-center justify-center gap-2"
+        >
+          <PackagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{t.productSendResult}</span>
+        </button>
+      )}
+      {productSent && (
+        <p role="status" className="text-sm font-semibold text-emerald-800 text-center py-1">
+          {t.productAddSent}
+        </p>
+      )}
+      {addProductOpen && (
+        <AddProductDialog
+          lang={lang}
+          initial={{
+            barcode: scanItem.barcode ?? '',
+            name: scanItem.name_ja || scanItem.name_en,
+            ingredientsText: [
+              ...scanItem.ingredients.map((i) => i.ja),
+              ...(scanItem.allergen_notices?.length
+                ? [`(一部に${scanItem.allergen_notices.map((i) => i.ja).join('・')}を含む)`]
+                : []),
+            ]
+              .join('、')
+              .slice(0, 3000),
+          }}
+          onClose={() => setAddProductOpen(false)}
+          onSent={() => {
+            setAddProductOpen(false);
+            setProductSent(true);
+          }}
+        />
       )}
 
       {/* Show to the Staff & Restaurant Mode buttons (Available on ANY scan result) */}
@@ -648,12 +698,16 @@ Thank you very much for your time and assistance.`;
                 <span aria-hidden="true">·</span>
                 <span
                   className={
-                    cachedProduct.status === 'verified'
+                    cachedProduct.status === 'verified' || cachedProduct.admin_reviewed
                       ? 'text-emerald-700 font-bold'
                       : 'text-amber-800 font-semibold'
                   }
                 >
-                  {cachedProduct.status === 'verified' ? t.statusVerified : t.statusUnverified}
+                  {cachedProduct.admin_reviewed
+                    ? t.statusReviewed
+                    : cachedProduct.status === 'verified'
+                      ? t.statusVerified
+                      : t.statusUnverified}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span className="tabular-nums">

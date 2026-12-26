@@ -7,7 +7,7 @@
 export const USER_PROFILES_COLLECTION = 'userProfiles';
 
 /** Bump when the privacy policy text changes, so we know what each user agreed to. */
-export const PRIVACY_POLICY_VERSION = '2026-12-26';
+export const PRIVACY_POLICY_VERSION = '2026-12-26.2';
 
 export const PROFILE_LIMITS = { displayName: 80, email: 254 } as const;
 export const PASSWORD_MIN_LENGTH = 8;
@@ -30,8 +30,13 @@ export type AccountFormError =
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+/** Drops spaces and the invisible marks that Arabic keyboards and copy-paste add. */
+export function cleanEmail(raw: string): string {
+  return raw.replace(/[\s\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, '');
+}
+
 export function isValidEmail(email: string): boolean {
-  const e = email.trim();
+  const e = cleanEmail(email);
   return e.length <= PROFILE_LIMITS.email && EMAIL_RE.test(e);
 }
 
@@ -70,6 +75,7 @@ export type AuthErrorKind =
   | 'recent_login'
   | 'provider_disabled'
   | 'network'
+  | 'too_many'
   | 'unknown';
 
 /** Maps Firebase Auth error codes to a short message kind. */
@@ -89,6 +95,7 @@ export function authErrorKind(code: string): AuthErrorKind {
   }
   if (code.includes('requires-recent-login')) return 'recent_login';
   if (code.includes('operation-not-allowed') || code.includes('admin-restricted')) return 'provider_disabled';
+  if (code.includes('too-many-requests')) return 'too_many';
   if (code.includes('network')) return 'network';
   return 'unknown';
 }

@@ -8,6 +8,8 @@
 5. **Duplicate Vote Prevention**: Updating `verified_count` or `report_count` on `/places/{placeId}` requires an atomic batch creating `/places/{placeId}/votes/{request.auth.uid}` (which must not previously exist) and checking `existsAfter`/`getAfter`.
 6. **Submission Rate Limit**: Creating `/places/{placeId}` requires an atomic write to `/placeRateLimits/{request.auth.uid}` enforcing a cooldown (`>= 30s`) between submissions per user. The document ID must be `{uid}_{submissionCount}`, so one batch cannot carry several documents. Messages, reports and suggestions follow the same pattern (60s).
 7. **Temporal Integrity**: `created_at` on create and `last_verified` on create/update must equal `request.time`.
+8. **User Product Submissions**: `/productSubmissions/{uid}_{submissionCount}` accepts no verdict, is readable by admins only, and is refused when the barcode is already public. Approval requires the public product to exist after the same batch, and every review erases the photo.
+9. **Map Links in Suggestions**: `mapLink` must be a Google Maps or Apple Maps `https` address (max 500 characters). `lat`/`lng` may be null only when it is present.
 
 ## 2. The "Dirty Dozen" Adversarial Payloads
 1. **Unauthenticated Product Create**: Anonymous caller tries `create` on `/products/4901305212456` -> `PERMISSION_DENIED`.

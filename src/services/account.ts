@@ -7,6 +7,7 @@ import {
   linkWithPopup,
   sendEmailVerification,
   signInWithCredential,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInWithPopup,
   updateProfile,
@@ -29,7 +30,7 @@ import {
 import { auth, db, googleProvider } from '../firebase';
 import {
   USER_PROFILES_COLLECTION,
-  authErrorKind,
+  cleanEmail, authErrorKind,
   buildProfileFields,
   type AuthErrorKind,
   type UserProfile,
@@ -101,7 +102,18 @@ export async function signUpWithEmail(input: {
 
 export async function signInWithEmail(email: string, password: string): Promise<AccountResult> {
   try {
-    await signInWithEmailAndPassword(auth, email.trim(), password);
+    await signInWithEmailAndPassword(auth, cleanEmail(email), password);
+    return { ok: true };
+  } catch (err) {
+    return fail(err);
+  }
+}
+
+/** Emails a link to choose a new password. Firebase does not say whether the address exists. */
+export async function sendPasswordReset(email: string, lang: string): Promise<AccountResult> {
+  try {
+    auth.languageCode = lang;
+    await sendPasswordResetEmail(auth, cleanEmail(email), { url: window.location.href });
     return { ok: true };
   } catch (err) {
     return fail(err);

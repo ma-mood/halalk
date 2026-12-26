@@ -11,6 +11,7 @@ import {
   FileText,
   Globe,
   Loader2,
+  PackagePlus,
   Search,
 } from 'lucide-react';
 import {
@@ -36,6 +37,7 @@ import type {
   CachedProduct,
   Language,
 } from '../types/halal';
+import { AddProductDialog } from './AddProductDialog';
 import { TrialCounterBadge } from './TrialCounterBadge';
 
 interface BarcodeViewProps {
@@ -89,6 +91,9 @@ export function BarcodeView({
   const [webError, setWebError] = useState<string | null>(null);
   const [savingWebProduct, setSavingWebProduct] = useState(false);
 
+  const [addProductOpen, setAddProductOpen] = useState(false);
+  const [productSent, setProductSent] = useState(false);
+
   const contributionsCount = getUserContributionsCount();
 
   const stopCamera = () => {
@@ -119,12 +124,14 @@ export function BarcodeView({
     setMissingProductInfo(null);
     setWebResult(null);
     setWebError(null);
+    setProductSent(false);
 
     try {
       // 1. Always check cache first (Firestore + local mirror)
       const { product: cached, isStale } = await getCachedProduct(code);
-      if (cached && !isStale) {
-        onProductResolved(cached, false, true, false);
+      // A verdict set by the admin is never replaced by an automatic one, however old it is.
+      if (cached && (!isStale || cached.admin_reviewed)) {
+        onProductResolved(cached, isStale, true, false);
         return;
       }
 
@@ -457,8 +464,12 @@ export function BarcodeView({
           className="rounded-3xl bg-amber-50/90 border border-amber-200 p-6 space-y-5"
         >
           <div className="space-y-1.5">
-            <h2 className="text-lg font-extrabold text-amber-950">{t.missingBarcodeTitle}</h2>
-            <p className="text-sm text-amber-900 leading-relaxed">{t.missingBarcodeSubtitle}</p>
+            <h2 className="text-lg font-extrabold text-amber-950">
+              {missingProductInfo.nameJa ? t.missingIngredientsTitle : t.missingBarcodeTitle}
+            </h2>
+            <p className="text-sm text-amber-900 leading-relaxed">
+              {missingProductInfo.nameJa ? t.missingIngredientsSubtitle : t.missingBarcodeSubtitle}
+            </p>
             <p className="text-xs font-mono-code font-bold text-amber-900 pt-1">
               JAN / EAN: {missingProductInfo.barcode}
               {missingProductInfo.nameJa ? ` · ${missingProductInfo.nameJa}` : ''}
@@ -639,6 +650,39 @@ export function BarcodeView({
             </div>
           </div>
         </section>
+      )}
+
+      {/* Send a product for review; it appears for everyone only after approval */}
+      {productSent ? (
+        <p role="status" className="text-sm font-semibold text-emerald-800 text-center py-2">
+          {t.productAddSent}
+        </p>
+      ) : (
+        <button
+          type="button"
+          onClick={() => {
+            stopCamera();
+            setAddProductOpen(true);
+          }}
+          className="w-full min-h-[48px] px-4 py-2 rounded-2xl border border-dashed border-teal-400 bg-teal-50/50 text-sm font-bold text-teal-900 hover:bg-teal-50 flex items-center justify-center gap-2"
+        >
+          <PackagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{t.productAddBtn}</span>
+        </button>
+      )}
+      {addProductOpen && (
+        <AddProductDialog
+          lang={lang}
+          initial={{
+            barcode: missingProductInfo?.barcode ?? barcodeInput.trim(),
+            name: missingProductInfo?.nameJa ?? '',
+          }}
+          onClose={() => setAddProductOpen(false)}
+          onSent={() => {
+            setAddProductOpen(false);
+            setProductSent(true);
+          }}
+        />
       )}
     </div>
   );

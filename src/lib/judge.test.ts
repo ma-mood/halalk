@@ -236,3 +236,24 @@ test('cache staleness (>12 months) and verified status (>=3) work accurately', (
   assert.equal(computeCacheStatus(2), 'unverified');
   assert.equal(computeCacheStatus(3), 'verified');
 });
+
+test('text copied from a photo: a word cut by a line wrap is still recognised', () => {
+  assert.deepEqual(parseJapaneseIngredientsText('原材料名：砂糖、ゼラ\nチン、食塩'), ['砂糖', 'ゼラチン', '食塩']);
+  assert.deepEqual(parseJapaneseIngredientsText('砂糖、\r\nゼラチン'), ['砂糖', 'ゼラチン']);
+  assert.deepEqual(parseJapaneseIngredientsText('砂糖\nゼラチン\n食塩'), ['砂糖', 'ゼラチン', '食塩']);
+});
+
+test('text copied from a photo: a lost separator never makes the verdict milder', () => {
+  const rank = { halal: 0, suspicious_low: 1, suspicious_high: 2, haram: 3 } as Record<string, number>;
+  const verdictOf = (text: string) =>
+    rank[evaluateIngredients(parseJapaneseIngredientsText(text).map((ja) => ({ ja }))).verdict];
+  const failures: string[] = [];
+  for (const rule of RULES_TABLE) {
+    for (const term of [rule.ja, ...(rule.aliases ?? [])]) {
+      for (const [a, b] of [['食塩', term], [term, '食塩'], ['大豆', term], [term, '小麦粉']]) {
+        if (verdictOf(`水、${a}\n${b}、水`) < verdictOf(`水、${a}、${b}、水`)) failures.push(`${a}|${b}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, []);
+});

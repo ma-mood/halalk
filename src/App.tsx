@@ -372,7 +372,16 @@ export default function App() {
       const { product, isStale } = await getCachedProduct(item.barcode);
       if (product) {
         setActiveResult({
-          scanItem: item,
+          // Once the admin has checked the product, their verdict replaces the one in the history.
+          scanItem: product.admin_reviewed
+            ? {
+                ...item,
+                verdict: product.verdict,
+                ingredients: product.ingredients,
+                allergen_notices: product.allergen_notices,
+                verdict_details: product.verdict_details,
+              }
+            : item,
           cachedProduct: product,
           isStale,
           fromCache: true,
